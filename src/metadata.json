@@ -1,0 +1,10 @@
+{
+  "uuid": "live-wallpaper@local",
+  "name": "Live Wallpaper",
+  "description": "Plays videos, GIFs and pictures as the desktop wallpaper and changes them on a timer.",
+  "url": "https://github.com/Skazitron/gnome-live-wallpaper",
+  "session-modes": ["user", "unlock-dialog"],
+  "shell-version": ["50"],
+  "settings-schema": "org.gnome.shell.extensions.live-wallpaper",
+  "version-name": "1.0"
+}

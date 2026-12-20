@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.live-wallpaper" path="/org/gnome/shell/extensions/live-wallpaper/">
+    <key name="active" type="b">
+      <default>true</default>
+      <summary>Whether the live wallpaper is on</summary>
+    </key>
+    <key name="folder" type="s">
+      <default>''</default>
+      <summary>Folder with the wallpapers. Empty means "Live Wallpapers" in the Videos folder</summary>
+    </key>
+    <key name="current" type="s">
+      <default>''</default>
+      <summary>File name of the wallpaper to show. Setting it switches to that wallpaper</summary>
+    </key>
+    <key name="last-change" type="x">
+      <default>0</default>
+      <summary>When the wallpaper last changed, in Unix seconds. Keeps the timer going across screen locks</summary>
+    </key>
+    <key name="rotate" type="b">
+      <default>true</default>
+      <summary>Change the wallpaper on a timer</summary>
+    </key>
+    <key name="interval" type="u">
+      <range min="1" max="1440"/>
+      <default>10</default>
+      <summary>Minutes between wallpapers</summary>
+    </key>
+    <key name="shuffle" type="b">
+      <default>false</default>
+      <summary>Pick the next wallpaper at random</summary>
+    </key>
+    <key name="fade-seconds" type="d">
+      <range min="0" max="10"/>
+      <default>1.5</default>
+      <summary>Length of the fade between wallpapers</summary>
+    </key>
+    <key name="pause-hidden" type="b">
+      <default>true</default>
+      <summary>Pause while windows cover the wallpaper on every screen</summary>
+    </key>
+    <key name="limit-fps" type="b">
+      <default>true</default>
+      <summary>Show at most about 30 frames per second</summary>
+    </key>
+    <key name="slow-on-battery" type="b">
+      <default>true</default>
+      <summary>Show at most about 15 frames per second while on battery power</summary>
+    </key>
+    <key name="pause-on-battery" type="b">
+      <default>false</default>
+      <summary>Pause while on battery power</summary>
+    </key>
+  </schema>
+</schemalist>
