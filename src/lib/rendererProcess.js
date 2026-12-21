@@ -55,13 +55,18 @@ export class RendererProcess extends Signals.EventEmitter {
         super();
         this.path = path;
         this.windows = new Set();
+        this.monitors = new Map(monitors.map(m => [m.index, m])); // Those that still need it
+        this.isReady = false;
+        this.startedAt = GLib.get_monotonic_time();
+        this._indexes = monitors.map(m => m.index);
+        this._state = state;
         const launcher = new Gio.SubprocessLauncher({
             flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE,
         });
         for (const [name, value] of Object.entries(integratedGpuEnvironment()))
             launcher.setenv(name, value, true);
         this._process = launcher.spawnv(['gjs', '-m', `${extensionPath}/renderer/main.js`,
-            JSON.stringify({path, monitors, state})]);
+            JSON.stringify({path, monitors, state: this._stateHere})]);
         this._pid = Number(this._process.get_identifier());
         this._stdin = this._process.get_stdin_pipe();
         this._stdout = new Gio.DataInputStream({base_stream: this._process.get_stdout_pipe()});
@@ -85,7 +90,37 @@ export class RendererProcess extends Signals.EventEmitter {
     }
 
     update(state) {
-        this._send('update', state);
+        this._state = state;
+        this._send('update', this._stateHere);
+    }
+
+    /** In seconds. */
+    get age() {
+        return (GLib.get_monotonic_time() - this.startedAt) / 1e6;
+    }
+
+    shows(path, monitor) {
+        return path === this.path && JSON.stringify(monitor) === JSON.stringify(this.monitors.get(monitor.index));
+    }
+
+    windowOn(index) {
+        return [...this.windows].find(window => monitorIndex(window) === index);
+    }
+
+    /** From now on, something else covers it on this monitor. */
+    leave(index) {
+        this.monitors.delete(index);
+        this.update(this._state);
+    }
+
+    /** It can pause while no monitor shows it, even if there's another wallpaper that can be seen. */
+    get _stateHere() {
+        const visible = [...this.monitors.keys()].filter(index => !this._state.frozen.includes(index));
+        return {
+            ...this._state,
+            paused: this._state.paused || !visible.length,
+            frozen: this._indexes.filter(index => !visible.includes(index)),
+        };
     }
 
     /** Its windows close right away. */

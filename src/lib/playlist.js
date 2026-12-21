@@ -45,14 +45,14 @@ export function watchFolder(folder, onChanged) {
 /**
  * The wallpaper after `current`, or null if there is no other one.
  * When shuffling, `seen` (a Set this function updates) makes every wallpaper
- * come up once before any repeats.
+ * come up once before any repeats. Those in `skip` are never picked.
  */
-export function pickNext(names, current, shuffle, seen, random = Math.random) {
-    const others = names.filter(n => n !== current);
+export function pickNext(names, current, shuffle, seen, skip = [], random = Math.random) {
+    const others = names.filter(n => n !== current && !skip.includes(n));
     if (!others.length)
         return null;
     if (!shuffle)
-        return names[(names.indexOf(current) + 1) % names.length];
+        return others.find(n => names.indexOf(n) > names.indexOf(current)) ?? others[0];
 
     seen.add(current);
     let unseen = others.filter(n => !seen.has(n));

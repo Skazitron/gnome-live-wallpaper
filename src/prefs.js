@@ -9,6 +9,7 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 
 import {Gallery} from './lib/gallery.js';
 import {wallpaperFolder} from './lib/playlist.js';
+import {ScreenRows} from './lib/screenRows.js';
 
 const CSS = `.live-wallpaper-mark {
     background: var(--accent-bg-color); color: var(--accent-fg-color); border-radius: 99px; padding: 4px;
@@ -65,8 +66,11 @@ export default class LiveWallpaperPreferences extends ExtensionPreferences {
         });
         folder.add_suffix(choose);
         group.add(folder);
-        group.add(new Gtk.Box({margin_top: 12})); // Space between the row and the thumbnails.
-        group.add(new Gallery(settings));
+        const screens = new ScreenRows(settings);
+        group.add(screens.screenRow);
+        group.add(screens.modeRow);
+        group.add(new Gtk.Box({margin_top: 12})); // Space between the rows and the thumbnails.
+        group.add(new Gallery(settings, screens));
         return group;
     }
 

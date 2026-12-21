@@ -13,6 +13,10 @@
       <default>''</default>
       <summary>File name of the wallpaper to show. Setting it switches to that wallpaper</summary>
     </key>
+    <key name="screens" type="a{s(ss)}">
+      <default>{}</default>
+      <summary>For screens that don't follow the timer: "own" or "fixed", and the file name of their wallpaper</summary>
+    </key>
     <key name="last-change" type="x">
       <default>0</default>
       <summary>When the wallpaper last changed, in Unix seconds. Keeps the timer going across screen locks</summary>

@@ -28,9 +28,9 @@ class LiveWallpaperToggle extends QuickMenuToggle {
     }
 
     _update() {
-        const {status, current, error, canSkip} = this._controller;
+        const {status, names, error, canSkip} = this._controller;
         const minutes = this._settings.get_uint('interval');
-        const name = current.replace(/\.[^.]+$/, '');
+        const name = names.map(n => n.replace(/\.[^.]+$/, '')).join(', ');
         this.subtitle = {
             off: null,
             empty: 'No wallpapers yet',

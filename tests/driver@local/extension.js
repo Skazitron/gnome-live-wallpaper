@@ -150,9 +150,13 @@ export default class Driver extends Extension {
     }
 
     /** How much processor time the renderer uses, in clock ticks per second. */
-    async _rendererLoad() {
+    _rendererLoad() {
+        return this._loadOf(this._rendererPids()[0]);
+    }
+
+    async _loadOf(pid) {
         const ticks = () => {
-            const [, stat] = GLib.file_get_contents(`/proc/${this._rendererPids()[0]}/stat`);
+            const [, stat] = GLib.file_get_contents(`/proc/${pid}/stat`);
             const fields = new TextDecoder().decode(stat).split(' ');
             return Number(fields[13]) + Number(fields[14]);
         };
@@ -168,12 +172,19 @@ export default class Driver extends Extension {
         for (const name of ['moves-1', 'moves-2']) {
             // eslint-disable-next-line no-await-in-loop
             await this._screenshot(name);
-            pictures.push(GdkPixbuf.Pixbuf.new_from_file(`${OUT}/${name}.png`)
-                .new_subpixbuf(x, y + 100, width, height - 100).read_pixel_bytes().toArray());
+            pictures.push(GdkPixbuf.Pixbuf.new_from_file(`${OUT}/${name}.png`));
             // eslint-disable-next-line no-await-in-loop
             await sleep(400);
         }
-        return pictures[0].some((v, i) => Math.abs(v - pictures[1][i]) > 40);
+        const [{rowstride, n_channels: step}] = pictures;
+        const [before, after] = pictures.map(picture => picture.get_pixels());
+        for (let row = y + 100; row < y + height; row++) {
+            for (let i = row * rowstride + x * step; i < row * rowstride + (x + width) * step; i++) {
+                if (Math.abs(before[i] - after[i]) > 40)
+                    return true;
+            }
+        }
+        return false;
     }
 
     _ourWindows() {
@@ -321,7 +332,7 @@ export default class Driver extends Extension {
     }
 
     async lock() {
-        await this._expectColor('starts', 'red');
+        await this._expectColor('starts', 'red', 0, 15000);
         this._controller.next();
         await this._expectColor('moves on', 'green');
         await this._until('there are stills of it', () => this._controller._backdrop._stills.size === 2, undefined, 3000);
@@ -352,6 +363,174 @@ export default class Driver extends Extension {
         await this._until('the video is back, and no other windows are left behind',
             () => this._ourWindows().length === Main.layoutManager.monitors.length, state);
         await this._screenshot('final');
+    }
+
+    /** Different wallpapers on different screens. */
+    async screens() {
+        const {monitors} = Main.layoutManager;
+        const settings = this._settings;
+        const ids = () => this._controller._monitorList.map(m => m.id);
+        const [first, second] = ids();
+        const copy = name => Gio.File.new_for_path(`${GLib.getenv('CLIPS')}/${name}`)
+            .copy(Gio.File.new_for_path(`${FOLDER}/${name}`), Gio.FileCopyFlags.OVERWRITE, null, null);
+        const choose = choices => settings.set_value('screens', new GLib.Variant('a{s(ss)}', choices));
+        const names = () => this._controller._monitorList.map(m => this._controller._nameOn(m));
+        const pids = () => this._rendererPids().join();
+        const settled = count => this._until(`${count} renderer${count > 1 ? 's are' : ' is'} left`,
+            () => this._rendererPids().length === count && this._ourWindows().filter(a => a.visible).length === monitors.length,
+            () => `${pids()}, ${this._ourWindows().length} windows`);
+        /** Checks that a monitor doesn't change at all while something else happens. */
+        const steady = async (label, index, action) => {
+            const {x, y, width, height} = monitors[index];
+            const first = await this._colorAt(x + width * 0.4, y + height * 0.9);
+            const colors = new Set();
+            let done = false;
+            const watch = (async () => {
+                while (!done) {
+                    /* eslint-disable no-await-in-loop */
+                    colors.add((await this._colorAt(x + width * 0.4, y + height * 0.9)).join());
+                    await sleep(10);
+                    /* eslint-enable no-await-in-loop */
+                }
+            })();
+            await action();
+            done = true;
+            await watch;
+            this._check(label, [...colors].every(c => c.split(',').every((v, i) => Math.abs(v - first[i]) < 4)),
+                `${first} also showed as ${[...colors].slice(0, 5).join(' | ')}`);
+        };
+
+        await this._expectColor('starts the same on both', 'red', 0);
+        await this._expectColor('also on the second one', 'red', 1);
+        await settled(1);
+        await sleep(1500);
+        this._check('the screens have different ids', first && second && first !== second, ids());
+
+        const before = pids();
+        await steady('keeping what is on a screen changes nothing', 1, async () => {
+            choose({[second]: ['fixed', 'a-red.mp4']});
+            await sleep(1500);
+        });
+        this._check('not even the renderer', pids() === before, `${before} ${pids()}`);
+
+        await steady('one screen always shows the same', 1, async () => {
+            this._controller.next();
+            await this._expectColor('while the other one moves on', 'green', 0);
+            await settled(2);
+            this._check('the first renderer still runs', pids().split(',').includes(before), `${before} ${pids()}`);
+            await this._screenshotWithoutGaps('different');
+            this._controller.next();
+            await this._expectColor('and on', 'blue', 0);
+            this._controller.next();
+            await this._expectColor('and skips the one that is always on the other', 'green', 0);
+            await settled(2);
+        });
+        Main.overview.show();
+        await sleep(1200);
+        await this._screenshotWithoutGaps('different-overview');
+        for (const [index, name] of ['green', 'red'].entries()) {
+            const [x, y] = [monitors[index].x + monitors[index].width * 0.5, monitors[index].y + monitors[index].height * 0.5];
+            this._check(`the overview shows ${name} on monitor ${index}`, await this._isColor(name, x, y), await this._colorAt(x, y));
+        }
+        Main.overview.hide();
+        await sleep(600);
+
+        await steady('choosing another one for a screen leaves the other alone', 0, async () => {
+            choose({[second]: ['fixed', 'e-blue.gif']});
+            await this._expectColor('and shows it', 'blue', 1);
+            await settled(2);
+        });
+
+        await this._until('there are stills of both', () => this._controller._backdrop._stills.size === 2 &&
+            this._controller._backdrop._stills.get(0).path !== this._controller._backdrop._stills.get(1).path);
+        await this._withoutNormal('while unlocking', async () => {
+            Main.screenShield.activate(false);
+            await this._until('locking stops both', () => !this._rendererPids().length, pids, 2000);
+            await sleep(500);
+            Main.screenShield.deactivate(false);
+            await this._until('unlocking starts both', () => this._rendererPids().length === 2, pids);
+            await sleep(1200);
+        });
+        await this._expectColor('with the same on the first screen', 'green', 0);
+        await this._expectColor('and on the second one', 'blue', 1);
+
+        for (const [name, args, count] of [
+            ['only the first screen', '--logical-monitor --primary --monitor Meta-0', 1],
+            ['both, the other way around', '--logical-monitor --primary --monitor Meta-1 ' +
+                '--logical-monitor --monitor Meta-0 --right-of Meta-1', 2],
+        ]) {
+            /* eslint-disable no-await-in-loop */
+            await this._withoutNormal(`while switching to ${name}`, async () => {
+                GLib.spawn_command_line_async(`gdctl set ${args}`);
+                await this._until(`switched to ${name}`, () => Main.layoutManager.monitors.length === count);
+                await sleep(1500);
+            });
+            for (const [index, {width}] of Main.layoutManager.monitors.entries())
+                await this._expectColor(`the ${width} pixels wide screen keeps its wallpaper`, width === 1024 ? 'blue' : 'green', index);
+            /* eslint-enable no-await-in-loop */
+        }
+        this._check('and its id', ids().includes(first) && ids().includes(second), ids());
+        GLib.spawn_command_line_async('gdctl set --logical-monitor --primary --monitor Meta-0 --logical-monitor --monitor Meta-1 --right-of Meta-0');
+        await this._until('back to normal', () => Main.layoutManager.monitors[0].width === 1280 && Main.layoutManager.monitors.length === 2);
+        await sleep(1500);
+
+        choose({[second]: ['own', '']});
+        await this._until('its own rotation starts with a different one', () => names()[1] && names()[0] !== names()[1], names);
+        for (let i = 0; i < 4; i++) {
+            const last = names();
+            this._controller.next();
+            this._check('both move on, to different ones', new Set(names()).size === 2 &&
+                names().every((n, k) => n && n !== last[k]), `${last} ${names()}`);
+            // eslint-disable-next-line no-await-in-loop
+            await sleep(300);
+        }
+        for (const [index, name] of names().entries())
+            // eslint-disable-next-line no-await-in-loop
+            await this._expectColor('and that is what they show', /-(\w+)/.exec(name)[1], index);
+        await settled(2);
+
+        settings.set_string('current', 'a-red.mp4');
+        choose({[second]: ['fixed', 'e-blue.gif']});
+        await this._expectColor('back to one that stays', 'blue', 1);
+        GLib.unlink(`${FOLDER}/e-blue.gif`);
+        await this._expectColor('without its file, the screen follows the other one', 'red', 1);
+        await settled(1);
+        choose({});
+        copy('d-moving.mp4');
+        copy('f-red.png');
+        await this._until('sees new files', () => this._controller._names.includes('f-red.png'));
+
+        choose({[second]: ['fixed', 'f-red.png']});
+        settings.set_string('current', 'd-moving.mp4');
+        await sleep(2500);
+        this._check('a live wallpaper on one screen', await this._moves(0));
+        this._check('and a picture on the other', !await this._moves(1) && names()[1] === 'f-red.png');
+        await settled(2);
+
+        const [process, window] = await this._openWindow('maximized');
+        window.move_to_monitor(0);
+        await this._until('covering the live one', () => this._controller._coverage.covered.join() === '0');
+        await sleep(700);
+        const load = await Promise.all(this._rendererPids().map(pid => this._loadOf(pid)));
+        this._check('stops all work, though the picture can be seen', load.every(l => l < 1) && this._controller.status === 'playing', load);
+        settings.set_uint('interval', 1);
+        settings.set_int64('last-change', now() - 1000);
+        this._controller._sync();
+        await sleep(1200);
+        this._check('and it doesn\'t change behind the window', names()[0] === 'd-moving.mp4', names());
+        window.minimize();
+        await this._until('only when it can be seen again', () => names()[0] !== 'd-moving.mp4', names);
+        this._check('never to the picture of the other screen', names()[0] !== 'f-red.png', names());
+        process.force_exit();
+
+        choose({[first]: ['fixed', 'd-moving.mp4'], [second]: ['fixed', 'f-red.png']});
+        await sleep(2500);
+        this._check('with nothing to change, there is no next one', !this._controller.canSkip && !this._controller._timerId);
+        choose({});
+        await sleep(3000);
+        this._check('without choices, both show the same', new Set(names()).size === 1, names());
+        await settled(1);
+        await this._screenshotWithoutGaps('same-again');
     }
 
     /** Many changes in a row must never crash the renderer. */
@@ -387,7 +566,7 @@ export default class Driver extends Extension {
                 names.push(info.get_name());
             return names.sort();
         };
-        const shown = () => this._controller._player?._current?.path ?? '';
+        const shown = () => this._controller._player?._renderers.findLast(r => r.isReady)?.path ?? '';
         const original = `${FOLDER}/repeats.webm`;
         this._settings.set_string('current', 'repeats.webm');
         await this._until('a video with repeated frames gets a copy', () => this._controller._copies.find(original) !== original,
@@ -464,7 +643,7 @@ export default class Driver extends Extension {
     }
 
     async timer() {
-        await this._expectColor('starts with the first one', 'red');
+        await this._expectColor('starts with the first one', 'red', 0, 15000);
         const settings = this._settings;
         this._check('the timer starts full', now() - settings.get_int64('last-change') < 10);
         settings.set_uint('interval', 1);
@@ -590,7 +769,7 @@ export default class Driver extends Extension {
         await this._expectColor('on to green', 'green');
         await this._until('which has its own renderer', () => this._rendererPids().length === 1, () => this._rendererPids());
         const [pid] = this._rendererPids();
-        this._controller._shownAt -= 60;
+        this._controller._player._renderers.forEach(r => (r.startedAt -= 60e6));
         GLib.spawn_command_line_sync(`kill -9 ${pid}`);
         await this._until('a crash closes the video', () => !this._ourWindows().length);
         await this._expectColor('but a still of it stays', 'green', 0, 100);
@@ -719,7 +898,7 @@ export default class Driver extends Extension {
         await this._until('there is a still', () => this._controller._backdrop._stills.get(0)?.isLoaded);
         await sleep(1000);
         await this._screenshot('with-window');
-        this._controller._shownAt -= 60;
+        this._controller._player._renderers.forEach(r => (r.startedAt -= 60e6));
         GLib.spawn_command_line_sync(`kill -9 ${this._rendererPids()[0]}`);
         await this._until('the window is gone', () => !this._ourWindows().length, undefined, 900);
         await this._screenshot('with-still');
@@ -792,7 +971,8 @@ export default class Driver extends Extension {
                 video: (end.video - start[i].video) / SECONDS / 1e7,
             }));
             const none = {cpu: 0, render: 0, video: 0};
-            const [a, b = none] = used;
+            const [a, ...others] = used;
+            const b = others.reduce((sum, u) => ({cpu: sum.cpu + u.cpu, render: sum.render + u.render, video: sum.video + u.video}), none);
             const f = n => n.toFixed(1).padStart(5);
             this._log.push(`     ${label.padEnd(34)} CPU ${f(a.cpu)} +${f(b.cpu)} =${f(a.cpu + b.cpu)}%   ` +
                 `GPU ${f(a.render)} +${f(b.render)} =${f(a.render + b.render)}%`);
@@ -815,6 +995,12 @@ export default class Driver extends Extension {
             // eslint-disable-next-line no-await-in-loop
             await measure(name);
         }
+        const {id} = this._controller._monitorList[1];
+        this._settings.set_value('screens', new GLib.Variant('a{s(ss)}', {[id]: ['own', '']}));
+        await sleep(3500);
+        await measure('two different ones');
+        this._settings.set_value('screens', new GLib.Variant('a{s(ss)}', {}));
+        await sleep(3500);
         const battery = this._controller._battery;
         battery.inUse = true;
         this._controller._sync();
@@ -859,9 +1045,41 @@ export default class Driver extends Extension {
         await sleep(6000);
         const {x, y} = global.display.focus_window.get_frame_rect();
         const other = this._settings.get_string('current');
-        await this._click(x + 237, y + 390, Clutter.BUTTON_PRIMARY); // The third thumbnail
-        this._check('clicking a thumbnail shows it', this._settings.get_string('current') !== other, other);
+        const [firstThumbnail, secondThumbnail] = [[x + 237, y + 360], [x + 523, y + 360]];
+        for (const thumbnail of [firstThumbnail, secondThumbnail])
+            // eslint-disable-next-line no-await-in-loop
+            await this._click(...thumbnail, Clutter.BUTTON_PRIMARY);
+        const current = this._settings.get_string('current');
+        this._check('clicking a thumbnail shows it', current === this._controller._names[1], `${other} ${current}`);
         await sleep(2500);
         await this._screenshot('look-settings');
+
+        const keyboard = Clutter.get_default_backend().get_default_seat()
+            .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        const pick = async (rowY, steps) => {
+            /* eslint-disable no-await-in-loop */
+            await this._click(x + 380, y + rowY, Clutter.BUTTON_PRIMARY);
+            for (const key of [...Array(steps).fill(Clutter.KEY_Down), Clutter.KEY_Return]) {
+                for (const state of [Clutter.KeyState.PRESSED, Clutter.KeyState.RELEASED]) {
+                    keyboard.notify_keyval(GLib.get_monotonic_time(), key, state);
+                    await sleep(60);
+                }
+            }
+            await sleep(500);
+            /* eslint-enable no-await-in-loop */
+        };
+        const {id} = this._controller._monitorList[1];
+        const choice = () => this._controller.choices.get(id) ?? {};
+        await pick(207, 1); // The second screen
+        await pick(263, 1); // Its own rotation
+        this._check('a screen can have its own rotation', choice().mode === 'own' && choice().name !== current, JSON.stringify(choice()));
+        await pick(263, 1); // Always this one
+        this._check('or always the same', choice().mode === 'fixed' && choice().name, JSON.stringify(choice()));
+        await this._click(...firstThumbnail, Clutter.BUTTON_PRIMARY);
+        this._check('which a click chooses', choice().name === this._controller._names[0], JSON.stringify(choice()));
+        this._check('without changing the other screen', this._settings.get_string('current') === current &&
+            this._controller.choices.size === 1, this._settings.get_string('current'));
+        await sleep(2500);
+        await this._screenshot('look-settings-screen');
     }
 }

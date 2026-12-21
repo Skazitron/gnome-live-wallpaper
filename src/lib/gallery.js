@@ -1,4 +1,4 @@
-// Thumbnails of the wallpapers, for the settings window. Click one to show it.
+// Thumbnails of the wallpapers, for the settings window. Click one to show it on the selected screen.
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -41,9 +41,10 @@ async function loadThumbnail(path, cancellable) {
 
 export const Gallery = GObject.registerClass(
 class Gallery extends Gtk.Stack {
-    _init(settings) {
+    _init(settings, screens) {
         super._init({vhomogeneous: false});
         this._settings = settings;
+        this._screens = screens;
         this._box = new Gtk.FlowBox({
             selection_mode: Gtk.SelectionMode.NONE,
             homogeneous: true,
@@ -62,12 +63,11 @@ class Gallery extends Gtk.Stack {
         this.add_child(this._box);
         this.add_child(this._empty);
 
-        const ids = [
-            settings.connect('changed::folder', () => this._watchFolder()),
-            settings.connect('changed::current', () => this._markCurrent()),
-        ];
+        const folderId = settings.connect('changed::folder', () => this._watchFolder());
+        const screensId = screens.connect('changed', () => this._markCurrent());
         this.connect('destroy', () => {
-            ids.forEach(id => settings.disconnect(id));
+            settings.disconnect(folderId);
+            screens.disconnect(screensId);
             this._monitor?.cancel();
             this._cancellable.cancel();
         });
@@ -125,16 +125,15 @@ class Gallery extends Gtk.Stack {
         const button = new Gtk.Button({child: box, css_classes: ['flat'], tooltip_text: `Show ${name}`});
         button.connect('clicked', () => {
             this._settings.set_boolean('active', true);
-            this._settings.set_string('current', name);
+            this._screens.show(name);
         });
         this._box.append(button);
         this._tiles.set(name, {picture, mark});
     }
 
     _markCurrent() {
-        const current = this._settings.get_string('current');
         for (const [name, {mark}] of this._tiles)
-            mark.visible = name === current;
+            mark.visible = name === this._screens.wallpaper;
     }
 
     /** One at a time, because making a thumbnail of a video is hard work. */

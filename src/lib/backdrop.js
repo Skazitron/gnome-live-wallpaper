@@ -105,6 +105,11 @@ class Layer extends Clutter.Actor {
         fade(copy, 255, duration);
     }
 
+    /** Removes the copy of a window. */
+    remove(windowActor) {
+        this.get_children().filter(copy => copy.source === windowActor).forEach(copy => copy.destroy());
+    }
+
     clear(duration) {
         this.get_children().forEach(copy => fade(copy, 0, duration, () => copy.destroy()));
     }
@@ -194,14 +199,20 @@ export class Backdrop {
         if (!windows.length)
             duration = FADE_MS;
         this._windows.set(monitorIndex, [...windows, windowActor]);
-        windowActor.connectObject('destroy', () => {
-            this._windows.set(monitorIndex, this._windowsOn(monitorIndex).filter(a => a !== windowActor));
-        }, this);
+        windowActor.connectObject('destroy', () => this._forgetWindow(monitorIndex, windowActor), this);
         fade(windowActor, 255, duration);
         for (const layer of this._layers) {
             if (layer.monitorIndex === monitorIndex)
                 layer.show(windowActor, duration);
         }
+    }
+
+    /** Hides a window that a newer one covers. */
+    removeWindow(monitorIndex, windowActor) {
+        windowActor.disconnectObject(this);
+        this._forgetWindow(monitorIndex, windowActor);
+        windowActor.hide();
+        this._layers.forEach(layer => layer.remove(windowActor));
     }
 
     /** Fades back to the normal wallpaper. */
@@ -261,6 +272,10 @@ export class Backdrop {
 
     _windowsOn(monitorIndex) {
         return this._windows.get(monitorIndex) ?? [];
+    }
+
+    _forgetWindow(monitorIndex, windowActor) {
+        this._windows.set(monitorIndex, this._windowsOn(monitorIndex).filter(a => a !== windowActor));
     }
 
     _forgetWindows() {

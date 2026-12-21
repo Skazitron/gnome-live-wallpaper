@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests the extension in throwaway headless GNOME Shells. Nothing here touches the real session.
+# They can't even see its processes, because the desktop icons extension stops all others of its kind.
 # Usage: tests/run.sh [scenario...]
-# Scenarios: desktop ubuntu monitors lock ubuntu-lock timer failures reference fade stress copies login ubuntu-login looks. Without any, runs all but looks and cost.
+# Scenarios: desktop ubuntu monitors lock ubuntu-lock timer failures reference fade stress copies login ubuntu-login screens looks. Without any, runs all but looks and cost.
 # Optional: SCALE=1.25 to test `reference` on a scaled display, OUT=folder for logs and screenshots, CLIPS=folder of wallpapers for `looks` and `cost`, NORMAL=picture for the normal wallpaper.
 set -euo pipefail
 export ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -10,7 +11,8 @@ mkdir -p "$out"; out=$(cd "$out" && pwd)
 
 if [ $# -ne 1 ]; then
   gjs -m "$ROOT/tests/playlist.test.js"
-  [ $# -gt 0 ] || set -- desktop ubuntu monitors lock ubuntu-lock timer failures reference fade stress copies login ubuntu-login
+  gjs -m "$ROOT/tests/screens.test.js"
+  [ $# -gt 0 ] || set -- desktop ubuntu monitors lock ubuntu-lock timer failures reference fade stress copies login ubuntu-login screens
   export CLIPS=${CLIPS:-$("$ROOT/tests/make-clips.sh" "$out/clips")}
   # Four at a time, because the system limits how many programs can watch files.
   printf '%s\n' "$@" | OUT="$out" xargs -P 4 -I{} sh -c '"$0" {} > "$OUT/{}.txt" 2>&1' "$0" || true
@@ -31,6 +33,7 @@ mkdir -p "$ext" "$FOLDER" "$home/Desktop" "$home"/{config,cache} && mkdir -m 700
 cp -r "$ROOT/src" "$ext/live-wallpaper@local"; cp -r "$ROOT/tests/driver@local" "$ext/"
 glib-compile-schemas --strict "$ext/live-wallpaper@local/schemas"
 
+sandbox="bwrap --dev-bind / / --proc /proc --unshare-pid --die-with-parent --"
 export ROUNDS=1 MODE=user SCENARIO=$scenario MONITORS="--virtual-monitor 1280x800 --virtual-monitor 1024x768"
 case $scenario in
   desktop|monitors|lock) cp "$CLIPS"/{a,b}-* "$FOLDER";;
@@ -43,6 +46,7 @@ case $scenario in
     MONITORS="--virtual-monitor 1280x720 --virtual-monitor 1280x720";; # The same size, so they share stills
   copies) cp "$CLIPS"/{a,b,repeats}* "$FOLDER";;
   timer) cp "$CLIPS"/{a,b,d}-* "$FOLDER";;
+  screens) cp "$CLIPS"/{a,b,e}-* "$FOLDER";;
   failures)
     head -c 20000 /dev/urandom > "$FOLDER/a-broken.mp4"; cp "$CLIPS/sound.webm" "$FOLDER/b-sound.webm"
     cp "$CLIPS/b-green.webm" "$FOLDER/c-green.webm"; echo no > "$FOLDER/g-broken.png"
@@ -50,7 +54,8 @@ case $scenario in
   reference) cp "$CLIPS/reference.png" "$FOLDER"; cp "$CLIPS/reference.png" "$home/normal.png"; MONITORS="--virtual-monitor ${SCALE:+2560x1440}"
     [ -n "${SCALE:-}" ] || MONITORS="--virtual-monitor 1280x720";;
   cost) cp "$CLIPS"/* "$FOLDER"; MODE=ubuntu MONITORS="--virtual-monitor 1920x1080 --virtual-monitor 1920x1080";;
-  looks) cp "$CLIPS"/* "$FOLDER"; MODE=ubuntu MONITORS="--virtual-monitor 1920x1080";;
+  looks) cp "$CLIPS"/* "$FOLDER"; MONITORS="--virtual-monitor 1920x1080 --virtual-monitor 1920x1080"
+    sandbox=;; # Thumbnails are made in one of their own, which doesn't work inside another.
 esac
 
 export HOME=$home XDG_DATA_HOME=$home/data XDG_CONFIG_HOME=$home/config XDG_CACHE_HOME=$home/cache \
@@ -73,7 +78,7 @@ cat > "$home/bus.conf" <<XML
   </policy>
 </busconfig>
 XML
-dbus-run-session --config-file="$home/bus.conf" -- bash -c '
+$sandbox dbus-run-session --config-file="$home/bus.conf" -- bash -c '
   set() { gsettings set "$@"; }
   set org.gnome.shell enabled-extensions "[\"live-wallpaper@local\", \"driver@local\"]"
   set org.gnome.shell welcome-dialog-last-shown-version 99
