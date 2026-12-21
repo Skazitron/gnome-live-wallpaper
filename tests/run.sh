@@ -56,6 +56,7 @@ esac
 export HOME=$home XDG_DATA_HOME=$home/data XDG_CONFIG_HOME=$home/config XDG_CACHE_HOME=$home/cache \
   XDG_RUNTIME_DIR=$home/run GSETTINGS_BACKEND=keyfile GSETTINGS_SCHEMA_DIR=$ext/live-wallpaper@local/schemas GIO_USE_VFS=local NO_AT_BRIDGE=1 \
   DISPLAY_NAME=live-wallpaper-$scenario
+[ "$SCENARIO" != desktop ] || export MUTTER_DEBUG=render
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS GNOME_SHELL_SESSION_MODE
 # Only the service the settings window needs. Without this, every session starts a dozen helper
 # daemons, and a few sessions at once use up the system's limit on file watchers.
@@ -92,6 +93,13 @@ dbus-run-session --config-file="$home/bus.conf" -- bash -c '
   > "$TEST_OUT/shell.log" 2>&1 || true
 
 [ -f "$TEST_OUT/results.txt" ] || { echo "The test shell stopped early. See $TEST_OUT/shell.log"; exit 1; }
+if [ "$SCENARIO" = desktop ]; then
+  # Nothing here fills the screen but the wallpaper. These come after a window has been picked.
+  asked=$(grep -c "No direct scanout candidate: window-actor has no" "$TEST_OUT/shell.log" || true)
+  picked=$(grep -cE "No direct scanout candidate: (using software cursor|no KMS CRTC)" "$TEST_OUT/shell.log" || true)
+  [ "$asked" -gt 0 ] && [ "$picked" -eq 0 ] && result="ok  " || result=FAIL
+  echo "$result the wallpaper is never sent straight to the display ($picked of $((asked + picked)) frames)" >> "$TEST_OUT/results.txt"
+fi
 cat "$TEST_OUT/results.txt"
 grep -nE "JS ERROR|panicked|live-wallpaper.*(CRITICAL|WARNING)|live-wallpaper@local/.*:[0-9]+:" "$TEST_OUT/shell.log" || echo "no errors logged"
 ! grep -q '^FAIL' "$TEST_OUT/results.txt"

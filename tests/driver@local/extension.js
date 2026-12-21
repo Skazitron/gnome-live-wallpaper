@@ -232,6 +232,9 @@ export default class Driver extends Extension {
         await this._expectColor('shows on the second monitor', 'red', 1);
         const windows = this._ourWindows();
         this._check('one window per monitor', windows.length === 2, windows.length);
+        // Hidden sessions start with this off. With it, the log tells which windows the shell would
+        // send straight to the display. See run.sh.
+        global.compositor.enable_unredirect();
         await this._windowsFillMonitors();
         this._check('not in Alt+Tab', !global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null).length);
         this._check('one renderer', this._rendererPids().length === 1, this._rendererPids());

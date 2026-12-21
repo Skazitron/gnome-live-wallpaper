@@ -1,4 +1,5 @@
 // Starts the program that draws the wallpaper and talks to it. See src/renderer/main.js.
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -154,6 +155,10 @@ export class RendererProcess extends Signals.EventEmitter {
             return;
         actor.opacity = 0; // Backdrop fades it in.
         ignoreClicks(actor);
+        // To save work, the shell can send a window that fills the screen straight to the display
+        // and draw nothing else. With this one, the panel, the dock and the icons would be gone.
+        // It only does that with windows that have nothing but their own content.
+        actor.add_child(new Clutter.Actor());
         this._place(window);
         this._send('opened', {index: monitorIndex(window)});
     }
